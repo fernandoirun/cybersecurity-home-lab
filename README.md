@@ -2,7 +2,7 @@
 
 # Cybersecurity home lab
 
-A small virtual network to practise on without touching anybody's: a firewall, an attacker's machine and a web server to aim at. Put together in VirtualBox, as coursework for my systems administration degree (ASIR), in January 2026. The work is the build itself: no attacks are documented.
+This is a small virtual network to practise on without touching anybody else's. It has a firewall, an attacker's machine and a web server as the target. I put it together in VirtualBox in January 2026, as coursework for my systems administration degree (ASIR). The work only covers the build, so no attacks are documented.
 
 <picture>
   <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="images/homelab-en-dark.png">
@@ -13,17 +13,17 @@ A small virtual network to practise on without touching anybody's: a firewall, a
 
 **[The write-up as I handed it in, with a screenshot of every step (PDF, in Spanish)](montajelaboratorio-fernandoirun.pdf)**
 
-## The pieces
+## Machines
 
 - **pfSense**, `192.168.1.1/24`. Firewall, gateway and DHCP. WAN on `em0`, LAN on `em1`.
-- **Kali Linux**, `.100` from DHCP. The attacker who is already inside.
+- **Kali Linux**, `.100` from DHCP. It plays an attacker who has already got into the network.
 - **Ubuntu 24.04**, `.101` from DHCP. Apache, PHP 8.3, MariaDB 10.11 and WordPress.
 
-DHCP hands out from `.100` to `.200`. pfSense lets the LAN out and nothing in, and the internal network has no other way to the outside.
+DHCP hands out addresses from `.100` to `.200`. The internal network can only get out through pfSense, which does not let anything in from outside.
 
-## Is the network right? One layer at a time
+## Checking the network
 
-From Kali, in this order. The first one that fails says where to look:
+Run these from Kali, in this order. The first one that fails shows where the problem is:
 
 ```bash
 ip a                       # did DHCP give me an address?
@@ -40,7 +40,7 @@ apt install apache2 php libapache2-mod-php php-mysql -y
 apt install mariadb-server mariadb-client -y
 ```
 
-WordPress gets a database user of its own, which can touch that database and no other:
+WordPress gets its own database user, with permissions only on that database:
 
 ```sql
 CREATE DATABASE wordpress DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -48,7 +48,7 @@ CREATE USER 'wpuser'@'localhost' IDENTIFIED BY '…';
 GRANT ALL PRIVILEGES ON wordpress.* TO 'wpuser'@'localhost';
 ```
 
-And a site of its own in Apache:
+It also has its own site in Apache:
 
 ```apache
 <VirtualHost *:80>
@@ -67,15 +67,17 @@ a2ensite wordpress && a2enmod rewrite && systemctl reload apache2
 
 The last check is made from Kali: the WordPress installer opens at `http://192.168.1.101/wordpress`.
 
-## What went wrong
+## Error with the character set
 
-The first `CREATE DATABASE` failed with `ERROR 1115: Unknown character set: 'utf8_unicode_ci'`. I had written a collation where the character set goes. The fix is the line above, with each one in its place, and `utf8mb4`, which holds every character.
+The first `CREATE DATABASE` failed with `ERROR 1115: Unknown character set: 'utf8_unicode_ci'`. I had written a collation where the character set goes. The line above has each one in its place, and it uses `utf8mb4`, which holds every character.
 
-## What I would change today
+## Improvements
 
-- **Turn off Apache's default site.** The installer opens at `/wordpress`, which means the default site is answering, not mine: with no `ServerName`, Apache uses the first one it loads. With `a2dissite 000-default`, WordPress would be at `/`, on its own site.
-- **Give the web server its own network.** Kali and Ubuntu share a segment, so what they say to each other never crosses pfSense: the firewall cannot see the attack or stop it. A third interface (a DMZ), with a rule for port 80 and nothing else, fixes that.
-- **Make the code read-only for the web server.** I gave the whole folder to `www-data`, so a hole in a plugin could rewrite WordPress itself. Only `wp-content/uploads` needs to be writable.
-- **HTTPS**, even in here. Passwords cross this network in the clear.
+This is what I would change today:
 
-The passwords in the PDF only ever existed inside this lab, and the database one is weak on purpose.
+- The installer opens at `/wordpress`, which means that Apache's default site is answering instead of mine: with no `ServerName`, Apache uses the first one it loads. With `a2dissite 000-default`, WordPress would be at `/`, on its own site.
+- Kali and Ubuntu share a segment, so the traffic between them never goes through pfSense, and the firewall cannot see the attack or stop it. The web server should be on a third interface (a DMZ), with a rule only for port 80.
+- I gave the whole WordPress folder to `www-data`, so a hole in a plugin could rewrite WordPress itself. Only `wp-content/uploads` needs to be writable.
+- The passwords travel unencrypted. I would use HTTPS, even in here.
+
+The passwords in the PDF were only used inside this lab. The database one is deliberately weak.

@@ -2,28 +2,22 @@
 
 # Laboratorio de ciberseguridad
 
-Es una red virtual pequeña para hacer prácticas sin tocar la de otros, con un cortafuegos, una máquina que hace de atacante y un servidor web como objetivo. La monté en VirtualBox en enero de 2026, como trabajo de clase de ASIR. El trabajo es solo el montaje, así que no hay ataques documentados.
+Tres máquinas en VirtualBox: un cortafuegos pfSense, un Kali que hace de atacante y un Ubuntu con WordPress, que es el objetivo. Lo monté en enero de 2026 para un trabajo de clase de ASIR. El trabajo era solo montarlo, ataques no hay.
 
 <picture>
   <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="images/homelab-es-dark.png">
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/homelab-es-dark-mobile.png">
   <source media="(max-width: 600px)" srcset="images/homelab-es-light-mobile.png">
-  <img src="images/homelab-es-light.png" alt="pfSense está entre internet, al que sale por el NAT de VirtualBox, y una red interna aislada llamada LAB-INT, 192.168.1.0/24, con dos máquinas: Kali Linux y un servidor web Ubuntu con Apache, PHP, MariaDB y WordPress.">
+  <img src="images/homelab-es-light.png" alt="pfSense entre internet y la red interna LAB-INT, donde están Kali Linux y el servidor web Ubuntu.">
 </picture>
 
 **[El trabajo tal como lo entregué, con una captura de cada paso (PDF)](montajelaboratorio-fernandoirun.pdf)**
 
-## Máquinas
+## La red
 
-- **pfSense**, `192.168.1.1/24`. Cortafuegos, puerta de enlace y DHCP. WAN en `em0`, LAN en `em1`.
-- **Kali Linux**, `.100` por DHCP. Hace el papel de un atacante que ya ha entrado en la red.
-- **Ubuntu 24.04**, `.101` por DHCP. Apache, PHP 8.3, MariaDB 10.11 y WordPress.
+La WAN de pfSense es `em0` y va por el NAT de VirtualBox. La LAN es `em1`, con la `192.168.1.1/24`, y ahí están Kali y Ubuntu, en una red interna (LAB-INT) que solo sale a internet por pfSense y en la que desde fuera no entra nada. El DHCP reparte de la `.100` a la `.200`.
 
-El DHCP reparte direcciones de la `.100` a la `.200`. La red interna solo puede salir por pfSense, que no deja entrar nada desde fuera.
-
-## Comprobar la red
-
-Se hace desde Kali y en este orden. La primera orden que falla indica dónde está el problema:
+Para comprobarla, desde Kali pruebo primero el gateway, luego una IP pública y después la resolución DNS:
 
 ```bash
 ip a                       # ¿me ha dado dirección el DHCP?
@@ -34,13 +28,7 @@ ping -c 2 google.com       # ¿se resuelven los nombres?
 
 ## El servidor web
 
-```bash
-apt update && apt upgrade -y
-apt install apache2 php libapache2-mod-php php-mysql -y
-apt install mariadb-server mariadb-client -y
-```
-
-WordPress tiene su propio usuario de base de datos, con permisos solo sobre la suya:
+Es un Ubuntu 24.04 con Apache, PHP 8.3 y MariaDB 10.11. WordPress no entra en la base de datos como root, tiene su usuario:
 
 ```sql
 CREATE DATABASE wordpress DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -48,7 +36,9 @@ CREATE USER 'wpuser'@'localhost' IDENTIFIED BY '…';
 GRANT ALL PRIVILEGES ON wordpress.* TO 'wpuser'@'localhost';
 ```
 
-También tiene su propio sitio en Apache:
+La primera vez puse una collation donde iba el juego de caracteres y MariaDB me devolvió un error 1115. En el trabajo lo conté en una línea: «Da error así que arreglo la parte del código errónea». La contraseña que se ve en el PDF es malísima a propósito y solo se usó aquí.
+
+Y este es el sitio de Apache:
 
 ```apache
 <VirtualHost *:80>
@@ -61,23 +51,10 @@ También tiene su propio sitio en Apache:
 </VirtualHost>
 ```
 
-```bash
-a2ensite wordpress && a2enmod rewrite && systemctl reload apache2
-```
+No le puse `ServerName` y el que contestaba era el sitio por defecto de Apache. Se nota en las capturas, porque el instalador se abre en `/wordpress` y no en la raíz. Con `a2dissite 000-default` se arregla.
 
-La última comprobación se hace desde Kali: el instalador de WordPress se abre en `http://192.168.1.101/wordpress`.
+## Lo que cambiaría hoy
 
-## Error con el juego de caracteres
+Pondría HTTPS, que ahora las contraseñas van sin cifrar, y a `www-data` le dejaría escribir solo en `wp-content/uploads`. Le di la carpeta entera, y con un fallo en un plugin se puede reescribir todo WordPress.
 
-El primer `CREATE DATABASE` dio `ERROR 1115: Unknown character set: 'utf8_unicode_ci'`, porque había puesto una collation donde va el juego de caracteres. En la línea de arriba ya está cada cosa en su sitio, y con `utf8mb4`, que admite todos los caracteres.
-
-## Mejoras
-
-Esto es lo que cambiaría hoy:
-
-- El instalador se abre en `/wordpress`, y eso quiere decir que está contestando el sitio por defecto de Apache y no el mío. Como no puse `ServerName`, Apache usa el primero que carga. Con `a2dissite 000-default`, WordPress quedaría en `/`, en su propio sitio.
-- Kali y Ubuntu están en el mismo segmento, así que el tráfico entre las dos no pasa por pfSense y el cortafuegos no puede ver ni parar el ataque. Habría que poner el servidor web en una tercera interfaz (una DMZ), con una regla solo para el puerto 80.
-- Le di la carpeta entera de WordPress a `www-data`, y con eso un fallo en un plugin podría reescribir el propio WordPress. Solo hace falta poder escribir en `wp-content/uploads`.
-- Las contraseñas van sin cifrar. Pondría HTTPS, aunque sea un laboratorio.
-
-Las contraseñas del PDF solo se usaron en este laboratorio, y la de la base de datos es débil a propósito.
+Lo otro es la red. En el trabajo escribí que con pfSense iba a poder «controlar y monitorizar todo el tráfico», y luego metí al atacante y al servidor en la misma red, así que lo que pasa entre ellos el cortafuegos ni lo ve. El servidor tendría que ir en otra interfaz, en una DMZ, con el puerto 80 abierto y nada más.
